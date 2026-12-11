@@ -38,13 +38,28 @@ export default function CategoriasPage() {
 
   type GrupoCategoria = { root: Categoria; subs: Categoria[] }
 
+  const [productCounts, setProductCounts] = useState<Record<string, number>>({})
+
   const fetchCategorias = async () => {
     setLoading(true)
-    const { data, error } = await supabase
-      .from('categorias')
-      .select('*, subcategorias:categorias!padre_id(*)')
-      .is('padre_id', null)
-      .order('orden', { ascending: true })
+    const [{ data, error }, links, mains] = await Promise.all([
+      supabase
+        .from('categorias')
+        .select('*, subcategorias:categorias!padre_id(*)')
+        .is('padre_id', null)
+        .order('orden', { ascending: true }),
+      supabase.from('producto_categorias').select('producto_id, categoria_id'),
+      supabase.from('productos').select('id, categoria_id'),
+    ])
+    // Products per category: main category + extra categories, each product counted once.
+    const sets: Record<string, Set<string>> = {}
+    const add = (cat: string | null, prod: string) => {
+      if (!cat) return
+      ;(sets[cat] ??= new Set()).add(prod)
+    }
+    ;(links.data ?? []).forEach((r: { producto_id: string; categoria_id: string }) => add(r.categoria_id, r.producto_id))
+    ;(mains.data ?? []).forEach((r: { id: string; categoria_id: string | null }) => add(r.categoria_id, r.id))
+    setProductCounts(Object.fromEntries(Object.entries(sets).map(([k, v]) => [k, v.size])))
 
     if (error) {
       toast.error('Error al cargar categorías')
@@ -258,6 +273,7 @@ export default function CategoriasPage() {
                 setDeleteModal(true)
               }}
               onToggleActiva={toggleActiva}
+              productCounts={productCounts}
             />
           ))}
         </div>
@@ -348,6 +364,7 @@ export default function CategoriasPage() {
                 setDeleteModal(true)
               }}
               onToggleActiva={toggleActiva}
+              productCounts={productCounts}
             />
           ))}
         </div>

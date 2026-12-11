@@ -382,7 +382,7 @@ export default function ProductoDetalle({
             className="space-y-4"
           >
             <div
-              className={`group relative aspect-[3/4] overflow-hidden rounded-[28px] border border-[var(--border)] bg-gradient-to-b from-[#EEE8FC] to-[var(--bg-muted)] shadow-[var(--shadow-soft)] ${
+              className={`group relative aspect-square overflow-hidden rounded-[28px] border border-[var(--border)] bg-gradient-to-b from-[#EEE8FC] to-[var(--bg-muted)] shadow-[var(--shadow-soft)] ${
                 enSlideVideo ? 'cursor-pointer' : 'cursor-zoom-in'
               }`}
               onClick={() => {
