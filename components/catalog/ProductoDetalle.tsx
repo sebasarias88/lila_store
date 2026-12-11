@@ -382,7 +382,7 @@ export default function ProductoDetalle({
             className="space-y-4"
           >
             <div
-              className={`group relative aspect-[3/4] overflow-hidden rounded-[28px] border border-[var(--border)] bg-gradient-to-b from-[#EEE8FC] to-[var(--bg-muted)] shadow-[var(--shadow-soft)] ${
+              className={`group relative aspect-square overflow-hidden rounded-[28px] border border-[var(--border)] bg-white shadow-[var(--shadow-soft)] ${
                 enSlideVideo ? 'cursor-pointer' : 'cursor-zoom-in'
               }`}
               onClick={() => {
@@ -406,7 +406,7 @@ export default function ProductoDetalle({
                     key={imagenActiva}
                     src={imagenes[imagenActiva]}
                     alt={producto.nombre}
-                    className="h-full w-full object-cover"
+                    className="h-full w-full object-contain p-3 sm:p-4"
                     initial={{ opacity: 0, scale: 1.02 }}
                     animate={{ opacity: 1, scale: 1 }}
                     exit={{ opacity: 0 }}
@@ -488,7 +488,7 @@ export default function ProductoDetalle({
                     }`}
                   >
                     {/* eslint-disable-next-line @next/next/no-img-element */}
-                    <img src={url} alt={`Vista ${i + 1}`} className="h-full w-full object-cover" />
+                    <img src={url} alt={`Vista ${i + 1}`} className="h-full w-full bg-white object-contain p-1" />
                   </button>
                 ))}
                 {videos.map((video, k) => {

@@ -77,13 +77,13 @@ export default function ProductCardMobile({
         whileTap={{ scale: 0.985 }}
         transition={{ type: 'spring', stiffness: 420, damping: 28 }}
       >
-        <div className="relative block aspect-[4/5] w-full shrink-0 overflow-hidden bg-gradient-to-b from-[#EEE8FC] to-[var(--bg-muted)]">
+        <div className="relative block aspect-square w-full shrink-0 overflow-hidden bg-white">
           <Link href={productHref} className="block h-full w-full">
             {producto.imagenes?.[0] ? (
               <ThumbImg
                 src={producto.imagenes[0]}
                 alt={producto.nombre}
-                className="h-full w-full object-cover transition-transform duration-500 group-active:scale-[1.03]"
+                className="h-full w-full object-contain p-2 transition-transform duration-500 group-active:scale-[1.03]"
                 loading="lazy"
               />
             ) : (
