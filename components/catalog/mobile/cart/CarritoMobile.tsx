@@ -14,6 +14,7 @@ import {
   Sparkles,
   Store,
   Paperclip,
+  Lock,
 } from 'lucide-react'
 import { ItemCarrito, DatosCliente } from '@/types'
 import { type CatalogType } from '@/lib/catalog'
@@ -22,6 +23,8 @@ import type { DatosTransferencia } from '@/lib/transferencia'
 import { esMetodoTransferencia } from '@/lib/transferencia'
 import EntregaPicker from '@/components/catalog/cart/EntregaPicker'
 import PoliciesConsent from '@/components/legal/PoliciesConsent'
+import { DocumentFields, InvoiceFields } from '@/components/catalog/cart/CheckoutIdentityFields'
+import { documentShort } from '@/lib/orders/shared'
 import CitySelect from '@/components/catalog/cart/CitySelect'
 import ShippingOptions from '@/components/catalog/cart/ShippingOptions'
 import type { LoadStatus } from '@/lib/useShipping'
@@ -105,6 +108,9 @@ type CarritoMobileProps = {
   handleReabrirWhatsApp: () => void
   handleConfirmarPedidoEnviado: () => void
   whatsappHref?: string | null
+  orderCode?: string | null
+  /** Online payment chosen: the main button goes to Wompi instead of WhatsApp. */
+  esPagoEnLinea?: boolean
   inputClass: (campo: keyof DatosCliente) => string
 }
 
@@ -178,6 +184,8 @@ export default function CarritoMobile({
   handleReabrirWhatsApp,
   handleConfirmarPedidoEnviado,
   whatsappHref = null,
+  orderCode = null,
+  esPagoEnLinea = false,
   inputClass,
 }: CarritoMobileProps) {
   const esRecogida = datos.tipoEntrega === 'recogida'
@@ -451,6 +459,14 @@ export default function CarritoMobile({
                   />
                 </CartFormField>
 
+                <DocumentFields
+                  variant="mobile"
+                  datos={datos}
+                  setDatos={setDatos}
+                  errores={errores}
+                  setErrores={setErrores}
+                />
+
                 {esRecogida ? (
                   <div className="mt-3 mb-3 rounded-xl border border-[var(--border)] bg-[var(--bg-muted)] p-3.5">
                     <div className="flex items-start gap-2.5">
@@ -569,6 +585,17 @@ export default function CarritoMobile({
                 </div>
               ) : null}
 
+              <div className="px-3 pb-3">
+                <p className="mb-2 text-[12px] font-bold text-[var(--accent-deep)]">Factura electrónica</p>
+                <InvoiceFields
+                  variant="mobile"
+                  datos={datos}
+                  setDatos={setDatos}
+                  errores={errores}
+                  setErrores={setErrores}
+                />
+              </div>
+
               <div className="mobile-cart-checkout-notes">
                 <label htmlFor="cart-notas" className="mobile-cart-checkout-notes__label">
                   Notas para la entrega <span>(opcional)</span>
@@ -676,6 +703,10 @@ export default function CarritoMobile({
                 {[
                   { label: 'Nombre', value: datos.nombre, icon: User },
                   { label: 'Celular', value: datos.celular, icon: Phone },
+                  { label: 'Documento', value: `${documentShort(datos.tipoDocumento)} ${datos.numeroDocumento}`, icon: User },
+                  ...(datos.quiereFactura === 'si'
+                    ? [{ label: 'Factura', value: datos.facturaCorreo, icon: FileText }]
+                    : []),
                   ...(esRecogida
                     ? [{ label: 'Recoger en', value: datos.sucursalRecogida, icon: Store }]
                     : [
@@ -721,7 +752,9 @@ export default function CarritoMobile({
             <p className="text-center text-[11px] leading-relaxed text-[var(--text-subtle)]">
               {catalogType === 'mayoreo' && !cumpleMinimo
                 ? mensajeMinimoMayoreo
-                : catalogType === 'mayoreo'
+                : esPagoEnLinea
+                  ? 'Te llevamos a la página segura de Wompi para pagar. Al terminar vuelves aquí.'
+                  : catalogType === 'mayoreo'
                   ? 'Al confirmar se abrirá WhatsApp con tu pedido listo.'
                   : PAGOS_COPY.resumenHint}
             </p>
@@ -732,7 +765,9 @@ export default function CarritoMobile({
               totalLabel="Total a pagar"
               totalValue={formatPrecio(totalFinal)}
               primaryLabel={
-                catalogType === 'mayoreo' ? 'Enviar por WhatsApp' : 'Confirmar pedido ✨'
+                esPagoEnLinea
+                  ? `Pagar ${formatPrecio(totalFinal)} en línea`
+                  : catalogType === 'mayoreo' ? 'Enviar por WhatsApp' : 'Confirmar pedido ✨'
               }
               onPrimary={handleEnviarWhatsApp}
               primaryDisabled={
@@ -741,12 +776,14 @@ export default function CarritoMobile({
               primaryLoading={enviando}
               primaryIcon={
                 !enviando
-                  ? catalogType === 'mayoreo'
+                  ? esPagoEnLinea
+                    ? <Lock size={18} />
+                    : catalogType === 'mayoreo'
                     ? <WhatsAppIcon size={18} />
                     : <Sparkles size={18} />
                   : undefined
               }
-              variant={catalogType === 'mayoreo' ? 'whatsapp' : 'gold'}
+              variant={catalogType === 'mayoreo' && !esPagoEnLinea ? 'whatsapp' : 'gold'}
               layout="stack"
               secondaryLabel="Volver a datos"
               onSecondary={() => setStep('datos')}
@@ -770,6 +807,7 @@ export default function CarritoMobile({
               onReabrirWhatsApp={handleReabrirWhatsApp}
               onVolverResumen={() => setStep('resumen')}
               onConfirmarEnviado={handleConfirmarPedidoEnviado}
+              orderCode={orderCode}
             />
           </motion.div>
         )}

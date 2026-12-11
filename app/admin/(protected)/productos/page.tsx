@@ -45,8 +45,45 @@ import MobileAdminToolbar from '@/components/admin/mobile/MobileAdminToolbar'
 import MobileProductCard from '@/components/admin/mobile/MobileProductCard'
 import { MobileEmptyState } from '@/components/admin/mobile/MobileAdminPrimitives'
 import AdminLoadError from '@/components/admin/AdminLoadError'
+import CategoryFilter, { type CategoryOption } from '@/components/admin/CategoryFilter'
 
 type CategoriaInfo = { nombre: string; padre_id: string | null }
+
+type SortMode = 'recientes' | 'catalogo' | 'nombre'
+
+const SORT_OPTIONS: { id: SortMode; label: string }[] = [
+  { id: 'recientes', label: 'Más recientes' },
+  { id: 'catalogo', label: 'Orden del catálogo' },
+  { id: 'nombre', label: 'A–Z' },
+]
+
+/** Columns for the list (no long description: the full product is loaded when editing). */
+const LIST_COLUMNS =
+  'id, nombre, slug, sku, precio, precio_antes, precio_mayoreo, precio_antes_mayoreo, disponible, disponible_detal, disponible_mayoreo, agotado, destacado, imagenes, video_url, video_tipo, videos, categoria_id, orden, created_at, updated_at, categoria:categorias(id, nombre, slug)'
+
+function SortChips({ value, onChange }: { value: SortMode; onChange: (v: SortMode) => void }) {
+  return (
+    <div className="mb-4 flex flex-wrap items-center gap-1.5" role="radiogroup" aria-label="Ordenar productos">
+      <span className="mr-1 text-[11px] font-bold text-[var(--text-muted)]">Ordenar:</span>
+      {SORT_OPTIONS.map(o => (
+        <button
+          key={o.id}
+          type="button"
+          role="radio"
+          aria-checked={value === o.id}
+          onClick={() => onChange(o.id)}
+          className={`rounded-full border px-3 py-1.5 text-[11px] font-bold transition-colors ${
+            value === o.id
+              ? 'border-[var(--accent-primary)] bg-[rgba(169,137,224,0.12)] text-[var(--accent-deep)]'
+              : 'border-[var(--border)] text-[var(--text-muted)] hover:border-[var(--accent-primary)]'
+          }`}
+        >
+          {o.label}
+        </button>
+      ))}
+    </div>
+  )
+}
 
 export default function ProductosPage() {
   const [productos, setProductos] = useState<Producto[]>([])
@@ -60,21 +97,46 @@ export default function ProductosPage() {
   const [search, setSearch] = useState('')
   const [filtroDisponible, setFiltroDisponible] = useState<'todos' | 'disponible' | 'agotado'>('todos')
   const [page, setPage] = useState(1)
+  // Newest first by default: a product she just created shows up on page 1.
+  const [sortMode, setSortMode] = useState<SortMode>('recientes')
+  const [loadingEdit, setLoadingEdit] = useState(false)
+  // Category / brand filter (also opened from Admin → Categorías with ?categoria=<id>).
+  const [categoriaFiltro, setCategoriaFiltro] = useState<string | null>(null)
+  const [categoriasDeProducto, setCategoriasDeProducto] = useState<Record<string, string[]>>({})
+
+  useEffect(() => {
+    const id = new URLSearchParams(window.location.search).get('categoria')
+    if (id && /^[0-9a-f-]{36}$/i.test(id)) setCategoriaFiltro(id)
+  }, [])
+
+  const cambiarCategoriaFiltro = (id: string | null) => {
+    setCategoriaFiltro(id)
+    const url = new URL(window.location.href)
+    if (id) url.searchParams.set('categoria', id)
+    else url.searchParams.delete('categoria')
+    window.history.replaceState(null, '', url.toString())
+  }
 
   const fetchProductos = useCallback(async () => {
     setLoading(true)
     let query = supabase
       .from('productos')
-      .select('*, categoria:categorias(id, nombre, slug)')
-      .order('orden', { ascending: true })
+      .select(LIST_COLUMNS)
+      .order('created_at', { ascending: false })
 
     if (filtroDisponible === 'disponible') query = query.eq('agotado', false)
     if (filtroDisponible === 'agotado') query = query.eq('agotado', true)
 
-    const [{ data, error }, { data: cats }] = await Promise.all([
+    const [{ data, error }, { data: cats }, { data: links }] = await Promise.all([
       query,
       supabase.from('categorias').select('id, nombre, padre_id'),
+      supabase.from('producto_categorias').select('producto_id, categoria_id'),
     ])
+    const byProduct: Record<string, string[]> = {}
+    ;(links || []).forEach((r: { producto_id: string; categoria_id: string }) => {
+      ;(byProduct[r.producto_id] ??= []).push(r.categoria_id)
+    })
+    setCategoriasDeProducto(byProduct)
 
     if (error) {
       toast.error('Error al cargar productos')
@@ -95,7 +157,42 @@ export default function ProductosPage() {
     fetchProductos()
   }, [fetchProductos])
 
-  const productosFiltrados = productos.filter(p => {
+  const productosOrdenados = useMemo(() => {
+    const list = [...productos]
+    if (sortMode === 'catalogo') {
+      list.sort((a, b) => (a.orden ?? 0) - (b.orden ?? 0) || b.created_at.localeCompare(a.created_at))
+    } else if (sortMode === 'nombre') {
+      list.sort((a, b) => a.nombre.localeCompare(b.nombre, 'es', { sensitivity: 'base' }))
+    } else {
+      list.sort((a, b) => b.created_at.localeCompare(a.created_at))
+    }
+    return list
+  }, [productos, sortMode])
+
+  // Selected category + its subcategories.
+  const categoriasSeleccionadas = useMemo(() => {
+    if (!categoriaFiltro) return null
+    const ids = new Set([categoriaFiltro])
+    Object.entries(categoriasMap).forEach(([id, c]) => {
+      if (c.padre_id === categoriaFiltro) ids.add(id)
+    })
+    return ids
+  }, [categoriaFiltro, categoriasMap])
+
+  const categoryOptions: CategoryOption[] = useMemo(() => {
+    const counts: Record<string, number> = {}
+    productos.forEach(p => {
+      const ids = new Set([...(p.categoria_id ? [p.categoria_id] : []), ...(categoriasDeProducto[p.id] ?? [])])
+      ids.forEach(id => (counts[id] = (counts[id] ?? 0) + 1))
+    })
+    return Object.entries(categoriasMap).map(([id, c]) => ({ id, nombre: c.nombre, padre_id: c.padre_id, count: counts[id] ?? 0 }))
+  }, [productos, categoriasMap, categoriasDeProducto])
+
+  const productosFiltrados = productosOrdenados.filter(p => {
+    if (categoriasSeleccionadas) {
+      const ids = [...(p.categoria_id ? [p.categoria_id] : []), ...(categoriasDeProducto[p.id] ?? [])]
+      if (!ids.some(id => categoriasSeleccionadas.has(id))) return false
+    }
     const q = search.trim()
     if (!q) return true
     const fold = (s: string) =>
@@ -112,7 +209,7 @@ export default function ProductosPage() {
 
   useEffect(() => {
     setPage(1)
-  }, [search, filtroDisponible])
+  }, [search, filtroDisponible, sortMode, categoriaFiltro])
 
   const currentPage = clampPage(page, productosFiltrados.length, ADMIN_TABLE_PAGE_SIZE)
 
@@ -123,11 +220,26 @@ export default function ProductosPage() {
 
   const abrirCrear = () => {
     setSelected(null)
+    setLoadingEdit(false)
     setFormModal(true)
   }
-  const abrirEditar = (p: Producto) => {
-    setSelected(p)
+  /** The list has light columns only: load the complete product before editing. */
+  const abrirEditar = async (p: Producto) => {
+    setSelected(null)
+    setLoadingEdit(true)
     setFormModal(true)
+    const { data, error } = await supabase
+      .from('productos')
+      .select('*, categoria:categorias(id, nombre, slug)')
+      .eq('id', p.id)
+      .maybeSingle()
+    if (error || !data) {
+      toast.error('No se pudo abrir el producto. Intenta de nuevo.')
+      setFormModal(false)
+    } else {
+      setSelected(data as Producto)
+    }
+    setLoadingEdit(false)
   }
 
   const handleEliminar = async () => {
@@ -311,6 +423,9 @@ export default function ProductosPage() {
         onFilterChange={setFiltroDisponible}
       />
 
+      <CategoryFilter options={categoryOptions} value={categoriaFiltro} onChange={cambiarCategoriaFiltro} />
+      <SortChips value={sortMode} onChange={setSortMode} />
+
       <AdminListMeta
         count={productosFiltrados.length}
         noun="producto"
@@ -470,7 +585,7 @@ export default function ProductosPage() {
 
                 <AdminTableTd className="text-center">
                   <AdminTableActions
-                    onEdit={() => abrirEditar(p)}
+                    onEdit={() => void abrirEditar(p)}
                     onDelete={() => {
                       setSelected(p)
                       setDeleteModal(true)
@@ -502,6 +617,9 @@ export default function ProductosPage() {
         activeFilter={filtroDisponible}
         onFilterChange={setFiltroDisponible}
       />
+
+      <CategoryFilter options={categoryOptions} value={categoriaFiltro} onChange={cambiarCategoriaFiltro} />
+      <SortChips value={sortMode} onChange={setSortMode} />
 
       <p className="mb-3 text-[11px] text-[var(--text-subtle)]">
         {productosFiltrados.length} producto{productosFiltrados.length !== 1 ? 's' : ''}
@@ -552,7 +670,7 @@ export default function ProductosPage() {
               producto={p}
               formatPrecio={formatPrecio}
               parentCategoria={getCategoriaPadre(p.categoria?.id)}
-              onEdit={() => abrirEditar(p)}
+              onEdit={() => void abrirEditar(p)}
               onDelete={() => {
                 setSelected(p)
                 setDeleteModal(true)
@@ -585,10 +703,19 @@ export default function ProductosPage() {
       <Modal
         open={formModal}
         onClose={() => setFormModal(false)}
-        title={selected ? 'Editar producto' : 'Nuevo producto'}
+        title={selected || loadingEdit ? 'Editar producto' : 'Nuevo producto'}
         size="xl"
       >
+        {loadingEdit ? (
+          <div className="space-y-4" aria-busy="true">
+            <span role="status" className="sr-only">Cargando producto…</span>
+            {[56, 160, 120, 90].map((h, i) => (
+              <div key={i} style={{ height: h }} className="animate-pulse rounded-xl bg-[var(--bg-muted)]" />
+            ))}
+          </div>
+        ) : (
         <ProductForm
+          key={selected?.id ?? 'new'}
           producto={selected}
           onSuccess={() => {
             setFormModal(false)
@@ -596,6 +723,7 @@ export default function ProductosPage() {
           }}
           onCancel={() => setFormModal(false)}
         />
+        )}
       </Modal>
 
       <Modal open={deleteModal} onClose={() => setDeleteModal(false)} title="Eliminar producto" size="sm">

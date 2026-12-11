@@ -117,6 +117,11 @@ export default function VariacionesEditor({ productoId, onChange }: VariacionesE
   const [addingTipo, setAddingTipo] = useState(false)
   const [editingTipoId, setEditingTipoId] = useState<string | null>(null)
   const [editTipoNombre, setEditTipoNombre] = useState('')
+  const [savingTipoNombre, setSavingTipoNombre] = useState(false)
+  // Rename an option in place (before, the only way was delete + add again).
+  const [editingOpcionId, setEditingOpcionId] = useState<string | null>(null)
+  const [editOpcionNombre, setEditOpcionNombre] = useState('')
+  const [savingOpcionNombre, setSavingOpcionNombre] = useState(false)
   const [newOpcionByTipo, setNewOpcionByTipo] = useState<Record<string, NuevaOpcionState>>({})
   const [preciosByOpcion, setPreciosByOpcion] = useState<Record<string, OpcionPreciosFields>>({})
   const [savingPreciosId, setSavingPreciosId] = useState<string | null>(null)
@@ -258,9 +263,12 @@ export default function VariacionesEditor({ productoId, onChange }: VariacionesE
       return
     }
 
+    if (savingTipoNombre) return
+    setSavingTipoNombre(true)
     const { error } = await supabase.from('variacion_tipos').update({ nombre }).eq('id', tipoId)
 
     if (error) {
+      setSavingTipoNombre(false)
       toast.error('Error al actualizar tipo')
       return
     }
@@ -268,6 +276,44 @@ export default function VariacionesEditor({ productoId, onChange }: VariacionesE
     toast.success('Tipo actualizado')
     setEditingTipoId(null)
     await fetchTipos()
+    setSavingTipoNombre(false)
+    notifyChange()
+  }
+
+  const handleGuardarNombreOpcion = async (opcion: VariacionOpcion) => {
+    const nombre = editOpcionNombre.trim()
+    if (!nombre) {
+      toast.error('El nombre no puede estar vacío')
+      return
+    }
+    if (nombre.length > 60) {
+      toast.error('Máximo 60 caracteres')
+      return
+    }
+    if (nombre === opcion.nombre) {
+      setEditingOpcionId(null)
+      return
+    }
+    const tipo = tipos.find(t => t.id === opcion.tipo_id)
+    const duplicada = tipo?.opciones?.some(
+      o => o.id !== opcion.id && o.nombre.trim().toLowerCase() === nombre.toLowerCase(),
+    )
+    if (duplicada) {
+      toast.error(`Ya existe una opción llamada "${nombre}"`)
+      return
+    }
+    if (savingOpcionNombre) return
+    setSavingOpcionNombre(true)
+    const { error } = await supabase.from('variacion_opciones').update({ nombre }).eq('id', opcion.id)
+    if (error) {
+      setSavingOpcionNombre(false)
+      toast.error('No se pudo cambiar el nombre')
+      return
+    }
+    toast.success('Opción actualizada')
+    setEditingOpcionId(null)
+    await fetchTipos()
+    setSavingOpcionNombre(false)
     notifyChange()
   }
 
@@ -489,10 +535,20 @@ export default function VariacionesEditor({ productoId, onChange }: VariacionesE
                     <button
                       type="button"
                       onClick={() => handleGuardarNombreTipo(tipo.id)}
-                      className="rounded-lg p-2 text-[var(--accent-secondary)] hover:bg-[rgba(169,137,224,0.12)]"
+                      disabled={savingTipoNombre}
+                      className="rounded-lg p-2 text-[var(--accent-secondary)] hover:bg-[rgba(169,137,224,0.12)] disabled:opacity-60"
                       aria-label="Guardar nombre"
                     >
-                      <Check size={14} />
+                      {savingTipoNombre ? <Loader2 size={14} className="animate-spin" /> : <Check size={14} />}
+                    </button>
+                    <button
+                      type="button"
+                      onClick={() => setEditingTipoId(null)}
+                      disabled={savingTipoNombre}
+                      className="rounded-lg p-2 text-[var(--text-muted)] hover:bg-[rgba(169,137,224,0.1)]"
+                      aria-label="Cancelar"
+                    >
+                      <X size={14} />
                     </button>
                   </div>
                 ) : (
@@ -567,9 +623,61 @@ export default function VariacionesEditor({ productoId, onChange }: VariacionesE
                               </span>
                             )}
                           </div>
-                          <span className="min-w-0 flex-1 text-[13px] font-medium text-[var(--text-primary)]">
-                            {opcion.nombre}
-                          </span>
+                          {editingOpcionId === opcion.id ? (
+                            <span className="flex min-w-0 flex-1 items-center gap-1">
+                              <input
+                                value={editOpcionNombre}
+                                maxLength={60}
+                                onChange={e => setEditOpcionNombre(e.target.value)}
+                                onKeyDown={e => {
+                                  if (e.key === 'Enter') {
+                                    e.preventDefault()
+                                    void handleGuardarNombreOpcion(opcion)
+                                  }
+                                  if (e.key === 'Escape') setEditingOpcionId(null)
+                                }}
+                                className={`${inputClass} min-w-0 flex-1 py-1.5`}
+                                aria-label={`Nuevo nombre para ${opcion.nombre}`}
+                                autoFocus
+                              />
+                              <button
+                                type="button"
+                                onClick={() => void handleGuardarNombreOpcion(opcion)}
+                                disabled={savingOpcionNombre}
+                                className="rounded-lg p-1.5 text-[var(--accent-secondary)] hover:bg-[rgba(169,137,224,0.12)] disabled:opacity-60"
+                                aria-label="Guardar nombre de la opción"
+                              >
+                                {savingOpcionNombre ? <Loader2 size={13} className="animate-spin" /> : <Check size={13} />}
+                              </button>
+                              <button
+                                type="button"
+                                onClick={() => setEditingOpcionId(null)}
+                                disabled={savingOpcionNombre}
+                                className="rounded-lg p-1.5 text-[var(--text-muted)] hover:bg-[rgba(169,137,224,0.1)]"
+                                aria-label="Cancelar"
+                              >
+                                <X size={13} />
+                              </button>
+                            </span>
+                          ) : (
+                            <span className="flex min-w-0 flex-1 items-center gap-1">
+                              <span className="min-w-0 truncate text-[13px] font-medium text-[var(--text-primary)]">
+                                {opcion.nombre}
+                              </span>
+                              <button
+                                type="button"
+                                onClick={() => {
+                                  setEditingOpcionId(opcion.id)
+                                  setEditOpcionNombre(opcion.nombre)
+                                }}
+                                className="shrink-0 rounded-lg p-1.5 text-[var(--text-muted)] hover:bg-[rgba(169,137,224,0.1)] hover:text-[var(--accent-secondary)]"
+                                aria-label={`Cambiar nombre de ${opcion.nombre}`}
+                                title="Cambiar nombre"
+                              >
+                                <Pencil size={12} />
+                              </button>
+                            </span>
+                          )}
                           <button
                             type="button"
                             onClick={() => pickOpcionImagen(opcion.id)}

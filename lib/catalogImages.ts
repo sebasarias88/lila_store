@@ -2,6 +2,7 @@
 
 import { IMAGE_SIZE_TARGET_BYTES, optimizeImageFile } from '@/lib/optimizeImage'
 import { THUMB_MAX_EDGE_PX, THUMB_WEBP_QUALITY } from '@/lib/imageVariants'
+import { normalizeProductPhoto } from '@/lib/normalizeProductImage'
 
 export type CatalogImageFolder = 'productos' | 'categorias' | 'banners' | 'promociones' | 'variaciones'
 
@@ -9,7 +10,9 @@ export type CatalogImageFolder = 'productos' | 'categorias' | 'banners' | 'promo
  * Optimizes the image in the browser (WebP, max 1600px) and uploads it to R2
  * through the admin-only API route. Returns the public URL.
  */
-export async function uploadCatalogImage(file: File, folder: CatalogImageFolder): Promise<string> {
+export async function uploadCatalogImage(inputFile: File, folder: CatalogImageFolder): Promise<string> {
+  // Product photos: same square framing and margin for all (plain backgrounds only).
+  const file = folder === 'productos' ? await normalizeProductPhoto(inputFile) : inputFile
   // WebP + weight budget per type (e.g. product photos ≤150KB): no manual work for the admin.
   const optimized = await optimizeImageFile(file, { targetBytes: IMAGE_SIZE_TARGET_BYTES[folder] })
   const thumbnail = await optimizeImageFile(file, {

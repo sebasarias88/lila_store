@@ -8,6 +8,8 @@ import {
   Sparkles,
   CreditCard,
   MapPin,
+  ShoppingBag,
+  HardDrive,
   type LucideIcon,
 } from 'lucide-react'
 
@@ -19,6 +21,7 @@ export type AdminNavLink = {
 
 export const ADMIN_NAV_LINKS: AdminNavLink[] = [
   { href: '/admin/dashboard', label: 'Dashboard', icon: LayoutDashboard },
+  { href: '/admin/pedidos', label: 'Pedidos', icon: ShoppingBag },
   { href: '/admin/banners', label: 'Banners', icon: ImageIcon },
   { href: '/admin/promociones', label: 'Promociones', icon: Tag },
   { href: '/admin/anuncio', label: 'Anuncio destacado', icon: Sparkles },
@@ -27,9 +30,11 @@ export const ADMIN_NAV_LINKS: AdminNavLink[] = [
   { href: '/admin/metodos-pago', label: 'Métodos de pago', icon: CreditCard },
   { href: '/admin/sucursales', label: 'Sucursales', icon: MapPin },
   { href: '/admin/configuracion', label: 'Configuración', icon: Settings },
+  { href: '/admin/almacenamiento', label: 'Almacenamiento', icon: HardDrive },
 ]
 
 export function adminPageTitle(pathname: string): string {
+  if (pathname.startsWith('/admin/pedidos')) return 'Pedidos'
   if (pathname.startsWith('/admin/banners')) return 'Banners'
   if (pathname.startsWith('/admin/promociones')) return 'Promociones'
   if (pathname.startsWith('/admin/anuncio')) return 'Anuncio destacado'
@@ -38,5 +43,6 @@ export function adminPageTitle(pathname: string): string {
   if (pathname.startsWith('/admin/metodos-pago')) return 'Métodos de pago'
   if (pathname.startsWith('/admin/sucursales')) return 'Sucursales'
   if (pathname.startsWith('/admin/configuracion')) return 'Configuración'
+  if (pathname.startsWith('/admin/almacenamiento')) return 'Almacenamiento'
   return 'Dashboard'
 }

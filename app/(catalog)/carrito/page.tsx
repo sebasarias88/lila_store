@@ -54,6 +54,11 @@ import { PAGOS_COPY } from '@/lib/pagos-proximos'
 import EntregaPicker from '@/components/catalog/cart/EntregaPicker'
 import MetodoPagoPicker from '@/components/catalog/cart/MetodoPagoPicker'
 import PoliciesConsent from '@/components/legal/PoliciesConsent'
+import { DocumentFields, InvoiceFields } from '@/components/catalog/cart/CheckoutIdentityFields'
+import { submitOrder } from '@/lib/orders/client'
+import { EMAIL_RE, WOMPI_METHOD_NAME, documentShort, validateDocument, type CreatedOrder } from '@/lib/orders/shared'
+import { useWompiStatus } from '@/lib/payments/useWompiStatus'
+import { savePendingPayment } from '@/lib/payments/pendingOrder'
 import CitySelect from '@/components/catalog/cart/CitySelect'
 import ShippingOptions from '@/components/catalog/cart/ShippingOptions'
 import { useShippingCities, useShippingQuote } from '@/lib/useShipping'
@@ -79,6 +84,7 @@ import {
   Sparkles,
   Heart,
   Store,
+  Lock,
 } from 'lucide-react'
 import Link from 'next/link'
 import toast from 'react-hot-toast'
@@ -324,7 +330,20 @@ export default function CarritoPage() {
     tipoEntrega: 'envio',
     sucursalRecogida: '',
     aceptaPoliticas: '',
+    tipoDocumento: 'CC',
+    numeroDocumento: '',
+    quiereFactura: '',
+    facturaCorreo: '',
+    facturaOtroTitular: '',
+    facturaNombre: '',
+    facturaTipoDocumento: 'NIT',
+    facturaNumeroDocumento: '',
   })
+  const [pedidoCreado, setPedidoCreado] = useState<CreatedOrder | null>(null)
+  // Any change to the cart or the customer data means a new order next time.
+  useEffect(() => {
+    setPedidoCreado(null)
+  }, [items, datos])
 
   const [errores, setErrores] = useState<Partial<DatosCliente>>({})
 
@@ -400,16 +419,28 @@ export default function CarritoPage() {
     [config],
   )
 
-  const metodosPago = useMemo(
-    () =>
-      filtrarMetodosPagoCatalogo(
-        metodosPagoDb.filter(
-          m => transferencia.activo || !esMetodoTransferencia(m.nombre),
-        ),
-        catalogType,
-      ).map(m => metodoPagoToOpcion(m, catalogType)),
-    [metodosPagoDb, catalogType, transferencia.activo],
-  )
+  const wompi = useWompiStatus()
+  const metodosPago = useMemo(() => {
+    const base = filtrarMetodosPagoCatalogo(
+      metodosPagoDb.filter(
+        m => transferencia.activo || !esMetodoTransferencia(m.nombre),
+      ),
+      catalogType,
+    ).map(m => metodoPagoToOpcion(m, catalogType))
+    // Online payment (Wompi) only appears where its keys are configured.
+    return wompi.enabled
+      ? [
+          {
+            id: 'wompi',
+            label: WOMPI_METHOD_NAME,
+            hint: wompi.sandbox ? 'Modo de pruebas · tarjeta, PSE, Nequi' : 'Tarjeta, PSE, Nequi o Bancolombia',
+            porcentaje: 0,
+          },
+          ...base,
+        ]
+      : base
+  }, [metodosPagoDb, catalogType, transferencia.activo, wompi.enabled, wompi.sandbox])
+  const esPagoEnLinea = datos.metodoPago === WOMPI_METHOD_NAME
   const esTransferencia = esMetodoTransferencia(datos.metodoPago)
   const esArmenia = datos.ciudadCodigo
     ? datos.ciudadCodigo === ARMENIA_DANE
@@ -522,6 +553,16 @@ export default function CarritoPage() {
         e.ciudad = 'Elige tu ciudad de la lista para calcular el envío'
       }
     }
+    const docError = validateDocument(datos.tipoDocumento, datos.numeroDocumento)
+    if (docError) e.numeroDocumento = docError
+    if (datos.quiereFactura === 'si') {
+      if (!EMAIL_RE.test(datos.facturaCorreo.trim())) e.facturaCorreo = 'Escribe un correo válido'
+      if (datos.facturaOtroTitular === 'si') {
+        if (datos.facturaNombre.trim().length < 2) e.facturaNombre = 'Escribe el nombre o razón social'
+        const invErr = validateDocument(datos.facturaTipoDocumento, datos.facturaNumeroDocumento)
+        if (invErr) e.facturaNumeroDocumento = invErr
+      }
+    }
     if (!datos.metodoPago) e.metodoPago = 'Selecciona un método de pago'
     if (datos.aceptaPoliticas !== 'si') {
       e.aceptaPoliticas = 'Para enviar tu pedido debes aceptar los términos y la política de privacidad'
@@ -564,13 +605,73 @@ export default function CarritoPage() {
     scrollTop()
   }
 
-  const handleEnviarWhatsApp = async () => {
+  /** Online payment: save the order, then go to Wompi's secure page (same tab). */
+  const handlePagarEnLinea = async () => {
     if (catalogType === 'mayoreo' && !cumpleMinimo) {
       toast.error(mensajeMinimoMayoreo)
       return
     }
     if (items.length === 0) {
       toast.error('Tu carrito está vacío')
+      return
+    }
+    setEnviando(true)
+    try {
+      const idsVariaciones =
+        idsConVariaciones ?? (await getProductIdsWithVariaciones(items.map(i => i.producto.id)))
+      const sinVars = findItemsSinVariaciones(items, idsVariaciones)
+      if (sinVars.length > 0) {
+        toast.error(`Elige las opciones de “${sinVars[0].producto.nombre.slice(0, 36)}” antes de pagar`)
+        setEnviando(false)
+        return
+      }
+      const created = await submitOrder({
+        items: useCarrito.getState().items,
+        datos,
+        catalog: catalogType,
+        shippingOptionId: usaCotizacion && envioOpcion ? envioOpcion.id : '',
+        receiptPath: null,
+      })
+      if (!created.ok || !created.order.checkoutUrl) {
+        toast.error(created.ok ? 'No pudimos preparar el pago. Intenta de nuevo.' : created.message, { duration: 6000 })
+        setEnviando(false)
+        return
+      }
+      savePendingPayment({
+        order: created.order,
+        items: useCarrito.getState().items,
+        datos,
+        catalog: catalogType,
+        tiempoEntrega,
+      })
+      window.location.assign(created.order.checkoutUrl)
+      // Keep the spinner: the browser is leaving for Wompi.
+      return
+    } catch (err) {
+      console.error('[carrito] pagar en línea:', err)
+      toast.error('No pudimos preparar el pago. Intenta de nuevo.')
+    }
+    setEnviando(false)
+  }
+
+  const handleEnviarWhatsApp = async () => {
+    if (esPagoEnLinea) {
+      await handlePagarEnLinea()
+      return
+    }
+    if (catalogType === 'mayoreo' && !cumpleMinimo) {
+      toast.error(mensajeMinimoMayoreo)
+      return
+    }
+    if (items.length === 0) {
+      toast.error('Tu carrito está vacío')
+      return
+    }
+
+    // Already saved and nothing changed since: just open WhatsApp again (no duplicate order).
+    if (pedidoCreado && ultimoMensajeWa) {
+      setStep('exito')
+      abrirWhatsApp(ultimoMensajeWa, resolveWhatsAppPedidoNumero())
       return
     }
 
@@ -629,6 +730,7 @@ export default function CarritoPage() {
       }
 
       let comprobanteUrl: string | null = null
+      let comprobantePath: string | null = null
       if (esTransferencia && comprobantePago) {
         const uploaded = await subirComprobantePago(comprobantePago)
         if (!uploaded.ok) {
@@ -637,6 +739,25 @@ export default function CarritoPage() {
           return
         }
         comprobanteUrl = uploaded.url
+        comprobantePath = uploaded.path
+      }
+
+      // The server prices the cart again and saves the order (LILA-xxxx).
+      const created = await submitOrder({
+        items: useCarrito.getState().items,
+        datos,
+        catalog: catalogType,
+        shippingOptionId: usaCotizacion && envioOpcion ? envioOpcion.id : '',
+        receiptPath: comprobantePath,
+      })
+      if (!created.ok) {
+        cerrarVentanaReservada(waWin)
+        toast.error(created.message, { duration: 6000 })
+        return
+      }
+      setPedidoCreado(created.order)
+      if (created.order.total !== totalFinal && !created.order.hasUnpricedItems) {
+        toast('Actualizamos el total con los precios vigentes ✨', { duration: 5000 })
       }
 
       const mensaje = generarMensajeWhatsApp(
@@ -649,6 +770,7 @@ export default function CarritoPage() {
           ? { labelLinea: recargoPago.labelLinea, monto: recargoPago.monto }
           : null,
         comprobanteUrl,
+        created.order,
       )
       setUltimoMensajeWa(mensaje)
       setStep('exito')
@@ -675,6 +797,7 @@ export default function CarritoPage() {
     vaciar()
     setComprobantePago(null)
     setUltimoMensajeWa(null)
+    setPedidoCreado(null)
     setStep('carrito')
     toast.success('¡Gracias! Pedido confirmado ✨')
   }
@@ -742,6 +865,8 @@ export default function CarritoPage() {
           handleReabrirWhatsApp={handleReabrirWhatsApp}
           handleConfirmarPedidoEnviado={handleConfirmarPedidoEnviado}
           whatsappHref={whatsappPedidoHref}
+          orderCode={pedidoCreado?.code ?? null}
+          esPagoEnLinea={esPagoEnLinea}
           inputClass={inputClass}
         />
       </div>
@@ -1121,6 +1246,16 @@ export default function CarritoPage() {
                         <p className="mt-1.5 text-[12px] font-medium text-red-400">{errores.celular}</p>
                       )}
                     </div>
+                    <div className="sm:col-span-2">
+                      <DocumentFields
+                        variant="desktop"
+                        datos={datos}
+                        setDatos={setDatos}
+                        errores={errores}
+                        setErrores={setErrores}
+                        inputClass={inputClass}
+                      />
+                    </div>
                   </div>
                 </section>
 
@@ -1254,6 +1389,18 @@ export default function CarritoPage() {
                 </section>
 
                 <section className="rounded-[24px] border border-[var(--border)] bg-[var(--bg-surface)] p-5 shadow-[var(--shadow-soft)] sm:p-6">
+                  <SectionTitle icon={FileText}>Factura electrónica</SectionTitle>
+                  <InvoiceFields
+                    variant="desktop"
+                    datos={datos}
+                    setDatos={setDatos}
+                    errores={errores}
+                    setErrores={setErrores}
+                    inputClass={inputClass}
+                  />
+                </section>
+
+                <section className="rounded-[24px] border border-[var(--border)] bg-[var(--bg-surface)] p-5 shadow-[var(--shadow-soft)] sm:p-6">
                   <SectionTitle icon={FileText}>Notitas extras 💕</SectionTitle>
                   <p className="mb-3 text-[12px] font-medium text-[var(--text-subtle)]">Opcional</p>
                   <textarea
@@ -1353,6 +1500,10 @@ export default function CarritoPage() {
                     {[
                       { label: 'Nombre', value: datos.nombre },
                       { label: 'Celular', value: datos.celular },
+                      { label: 'Documento', value: `${documentShort(datos.tipoDocumento)} ${datos.numeroDocumento}` },
+                      ...(datos.quiereFactura === 'si'
+                        ? [{ label: 'Factura electrónica', value: datos.facturaCorreo }]
+                        : []),
                       ...(esRecogida
                         ? [{ label: 'Recoger en', value: datos.sucursalRecogida }]
                         : [
@@ -1478,7 +1629,7 @@ export default function CarritoPage() {
                     onClick={handleEnviarWhatsApp}
                     disabled={enviando || (catalogType === 'mayoreo' && !cumpleMinimo)}
                     className={`flex flex-1 items-center justify-center gap-2 rounded-full py-4 text-[14px] font-bold transition-colors disabled:opacity-60 ${
-                      catalogType === 'mayoreo'
+                      catalogType === 'mayoreo' && !esPagoEnLinea
                         ? 'bg-[#25D366] text-white hover:bg-[#22c55e]'
                         : 'catalog-gold-cta'
                     }`}
@@ -1486,7 +1637,12 @@ export default function CarritoPage() {
                     {enviando ? (
                       <>
                         <Loader2 size={16} className="animate-spin" />
-                        Abriendo WhatsApp...
+                        {esPagoEnLinea ? 'Preparando tu pago…' : 'Abriendo WhatsApp...'}
+                      </>
+                    ) : esPagoEnLinea ? (
+                      <>
+                        <Lock size={16} />
+                        Pagar {formatPrecio(totalFinal)} en línea
                       </>
                     ) : catalogType === 'mayoreo' ? (
                       <>
@@ -1586,7 +1742,7 @@ export default function CarritoPage() {
                     onClick={handleEnviarWhatsApp}
                     disabled={enviando || (catalogType === 'mayoreo' && !cumpleMinimo)}
                     className={`flex w-full items-center justify-center gap-2 rounded-full py-4 text-[14px] font-bold transition-colors disabled:opacity-60 ${
-                      catalogType === 'mayoreo'
+                      catalogType === 'mayoreo' && !esPagoEnLinea
                         ? 'bg-[#25D366] text-white hover:bg-[#22c55e]'
                         : 'catalog-gold-cta'
                     }`}
@@ -1594,7 +1750,12 @@ export default function CarritoPage() {
                     {enviando ? (
                       <>
                         <Loader2 size={16} className="animate-spin" />
-                        Abriendo WhatsApp...
+                        {esPagoEnLinea ? 'Preparando tu pago…' : 'Abriendo WhatsApp...'}
+                      </>
+                    ) : esPagoEnLinea ? (
+                      <>
+                        <Lock size={16} />
+                        Pagar {formatPrecio(totalFinal)} en línea
                       </>
                     ) : catalogType === 'mayoreo' ? (
                       <>
@@ -1633,6 +1794,7 @@ export default function CarritoPage() {
                 onReabrirWhatsApp={handleReabrirWhatsApp}
                 onVolverResumen={() => setStep('resumen')}
                 onConfirmarEnviado={handleConfirmarPedidoEnviado}
+                orderCode={pedidoCreado?.code ?? null}
               />
             </motion.div>
           )}
