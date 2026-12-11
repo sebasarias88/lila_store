@@ -1,6 +1,7 @@
 'use client'
 
 import { useState } from 'react'
+import Link from 'next/link'
 import { motion } from 'framer-motion'
 import {
   CheckCircle2,
@@ -9,6 +10,7 @@ import {
   FolderTree,
   ImageIcon,
   ChevronDown,
+  Package,
 } from 'lucide-react'
 import { Categoria } from '@/types'
 import { AdminTableStatus, AdminTableActions } from '@/components/admin/AdminTable'
@@ -17,6 +19,22 @@ import { categoriaTieneDescuentoActivo } from '@/lib/descuentos'
 type GrupoCategoria = { root: Categoria; subs: Categoria[] }
 
 const SUBS_VISIBLES = 4
+
+/** "Ver productos" → products admin filtered by this category (edit them there). */
+function ProductosLink({ cat, count, compact = false }: { cat: Categoria; count?: number; compact?: boolean }) {
+  return (
+    <Link
+      href={`/admin/productos?categoria=${cat.id}`}
+      className={`inline-flex shrink-0 items-center gap-1 rounded-full border border-[rgba(169,137,224,0.35)] bg-white font-semibold text-[var(--accent-deep)] transition-colors hover:border-[var(--accent-primary)] hover:bg-[rgba(169,137,224,0.1)] ${
+        compact ? 'px-2 py-0.5 text-[10px]' : 'px-2.5 py-1 text-[11px]'
+      }`}
+      title={`Ver y editar los productos de ${cat.nombre}`}
+    >
+      <Package size={compact ? 10 : 11} aria-hidden />
+      {count == null ? 'Productos' : `${count} ${count === 1 ? 'producto' : 'productos'}`}
+    </Link>
+  )
+}
 
 export function CategoriaGrupoCardSkeleton() {
   return (
@@ -87,12 +105,15 @@ export default function CategoriaGrupoCard({
   onEdit,
   onDelete,
   onToggleActiva,
+  productCounts,
 }: {
   grupo: GrupoCategoria
   index: number
   onEdit: (cat: Categoria) => void
   onDelete: (cat: Categoria) => void
   onToggleActiva: (cat: Categoria) => void
+  /** categoria id → number of products (main + extra categories). */
+  productCounts?: Record<string, number>
 }) {
   const { root, subs } = grupo
   const [expanded, setExpanded] = useState(false)
@@ -137,8 +158,9 @@ export default function CategoriaGrupoCard({
               </span>
             )}
           </div>
-          <div className="mt-1 flex flex-wrap items-center gap-x-2.5 gap-y-0.5 text-[11px] text-[var(--text-subtle)]">
+          <div className="mt-1.5 flex flex-wrap items-center gap-x-2.5 gap-y-1 text-[11px] text-[var(--text-subtle)]">
             <span className="uppercase tracking-[0.5px]">Orden {root.orden}</span>
+            <ProductosLink cat={root} count={productCounts?.[root.id]} />
           </div>
         </div>
 
@@ -189,6 +211,7 @@ export default function CategoriaGrupoCard({
                       M -{sub.descuento_porcentaje_mayoreo}%
                     </span>
                   )}
+                  <ProductosLink cat={sub} count={productCounts?.[sub.id]} compact />
                 </div>
               </div>
               <AdminTableStatus
