@@ -85,12 +85,12 @@ export default function ProductCard({
   return (
     <Link href={productHref} className="block h-full">
       <div className="catalog-product-card group relative flex h-full min-h-0 flex-col overflow-hidden rounded-[26px] border border-[var(--border)] bg-[var(--bg-surface)] shadow-[var(--shadow-soft)] transition-all duration-300 hover:-translate-y-1.5 hover:border-[color-mix(in_srgb,var(--accent-primary)_50%,var(--border))] hover:shadow-[var(--shadow-card-hover)]">
-        <div className="relative aspect-square w-full flex-shrink-0 overflow-hidden bg-white">
+        <div className="relative aspect-square w-full flex-shrink-0 overflow-hidden bg-gradient-to-b from-[#EEE8FC] to-[var(--bg-muted)]">
           {producto.imagenes?.[0] ? (
             <ThumbImg
               src={producto.imagenes[0]}
               alt={producto.nombre}
-              className="h-full w-full object-contain p-2.5 transition-transform duration-700 group-hover:scale-[1.04]"
+              className="h-full w-full object-cover transition-transform duration-700 group-hover:scale-[1.06]"
             />
           ) : (
             <div className="flex h-full w-full items-center justify-center">
